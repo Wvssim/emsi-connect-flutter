@@ -1,7 +1,16 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'screens/login_page.dart';
+import 'screens/home_page.dart';
 
-void main() {
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  await Supabase.initialize(
+    url: 'https://jmfniywgsutmstwwqlrq.supabase.co',
+    publishableKey: 'sb_publishable_nJtL4M58vJerqRATR9LFQw_5su1LDRg',
+  );
+
   runApp(const MyApp());
 }
 
@@ -110,7 +119,26 @@ class _MyAppState extends State<MyApp> {
           ],
         );
       },
-      home: const LoginPage(),
+      home: StreamBuilder<AuthState>(
+        stream: Supabase.instance.client.auth.onAuthStateChange,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const Scaffold(
+              body: Center(
+                child: Text('Erreur d’authentification'),
+              ),
+            );
+          }
+
+          final session = Supabase.instance.client.auth.currentSession;
+
+          if (session != null) {
+            return const HomePage();
+          }
+
+          return const LoginPage();
+        },
+      ),
     );
   }
 }

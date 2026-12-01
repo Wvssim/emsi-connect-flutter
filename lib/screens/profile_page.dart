@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'student_details_page.dart';
 
 class ProfilePage extends StatefulWidget {
@@ -9,11 +10,14 @@ class ProfilePage extends StatefulWidget {
 }
 
 class _ProfilePageState extends State<ProfilePage> {
-  String _studentName = 'Sara El Amrani';
+  final _user = Supabase.instance.client.auth.currentUser;
+
+  late String _studentName =
+      _user?.userMetadata?['full_name'] as String? ?? 'Sara El Amrani';
 
   final String _program = 'Informatique';
   final String _level = 'S5';
-  final String _email = 'sara@example.com';
+  late final String _email = _user?.email ?? 'sara@example.com';
   final String _academicYear = '2026–2027';
   final String _studentNumber = 'EMSI-2026-00123';
 

@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'courses_page.dart';
 import 'profile_page.dart';
-import 'login_page.dart';
 import 'settings_page.dart';
 import 'about_page.dart';
+import 'tasks_page.dart';
 
 class HomePage extends StatelessWidget {
   const HomePage({super.key});
@@ -11,6 +12,7 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final user = Supabase.instance.client.auth.currentUser;
 
     return Scaffold(
       appBar: AppBar(
@@ -44,11 +46,12 @@ class HomePage extends StatelessWidget {
                 color: colors.primary,
               ),
               accountName: Text(
-                'Étudiant EMSI',
+                (user?.userMetadata?['full_name'] as String?) ??
+                    'Étudiant EMSI',
                 style: TextStyle(color: colors.onPrimary),
               ),
               accountEmail: Text(
-                'etudiant@emsi.ma',
+                user?.email ?? 'etudiant@emsi.ma',
                 style: TextStyle(color: colors.onPrimary),
               ),
               currentAccountPicture: CircleAvatar(
@@ -124,15 +127,9 @@ class HomePage extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.logout),
               title: const Text('Déconnexion'),
-              onTap: () {
+              onTap: () async {
                 Navigator.pop(context);
-                Navigator.pushAndRemoveUntil(
-                  context,
-                  MaterialPageRoute(
-                    builder: (context) => const LoginPage(),
-                  ),
-                  (route) => false,
-                );
+                await Supabase.instance.client.auth.signOut();
               },
             ),
           ],
@@ -227,6 +224,14 @@ class HomePage extends StatelessWidget {
                         context,
                         Icons.task_alt,
                         'Mes tâches',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const TasksPage(),
+                            ),
+                          );
+                        },
                       ),
                     ],
                   );
