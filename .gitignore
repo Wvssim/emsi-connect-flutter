@@ -45,3 +45,9 @@ app.*.map.json
 /cours/
 /tp/
 *.pdf
+
+# Backend Python
+backend/.env
+backend/.venv/
+__pycache__/
+backend/documents/index_local.json

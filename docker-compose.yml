@@ -1,0 +1,27 @@
+# LLM local pour EMSI Connect (qwen2.5:1.5b + bge-m3).
+#   Démarrer : docker compose up -d
+#   Arrêter  : docker compose stop
+services:
+  ollama:
+    image: ollama/ollama:latest
+    container_name: emsi-ollama
+    ports:
+      # Accessible uniquement depuis ce PC (émulateur Android : http://10.0.2.2:11434).
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - ollama_models:/root/.ollama
+    environment:
+      # Qwen et BGE-M3 chargés ensemble, une requête à la fois : GPU de 4 Go.
+      OLLAMA_MAX_LOADED_MODELS: "2"
+      OLLAMA_NUM_PARALLEL: "1"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  ollama_models:
+    name: emsi_ollama_models
