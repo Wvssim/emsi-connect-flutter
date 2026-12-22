@@ -112,6 +112,12 @@ class _ProfilePageState extends State<ProfilePage> {
               ),
               const SizedBox(height: 12),
               _buildInformation(
+                Icons.badge_outlined,
+                'Identifiant',
+                _user?.id ?? '',
+              ),
+              const SizedBox(height: 12),
+              _buildInformation(
                 Icons.calendar_month,
                 'Année universitaire',
                 _academicYear,

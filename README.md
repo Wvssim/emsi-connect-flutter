@@ -71,6 +71,34 @@ Pour lancer directement la version Web :
 flutter run -d chrome
 ```
 
+## Assistant IA
+
+L'assistant utilise FastAPI, Ollama (`qwen2.5:1.5b`, `bge-m3`) et Supabase pgvector. Il propose un mode généraliste et un mode qui répond à partir de la brochure EMSI.
+
+Première installation :
+
+1. Exécuter `supabase/tp8_rag.sql` dans Supabase > SQL Editor.
+2. Copier `backend/.env.example` en `backend/.env` et y mettre la clé `service_role`.
+3. Placer la brochure dans `backend/documents/Brochure-EMSI.pdf`.
+
+```powershell
+docker compose up -d
+docker exec emsi-ollama ollama pull qwen2.5:1.5b
+docker exec emsi-ollama ollama pull bge-m3
+cd backend
+python -m venv .venv
+.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python ingest_documents.py
+```
+
+Lancement :
+
+```powershell
+python -m uvicorn main:app --reload      # dans backend, .venv activé
+flutter run -d chrome --web-port=3000    # à la racine du projet
+```
+
 ## Vérification
 
 ```bash
@@ -82,4 +110,3 @@ flutter test
 
 - Données étudiantes dynamiques.
 - Gestion du planning et des tâches.
-- Authentification et persistance réelles (actuellement simulées localement).

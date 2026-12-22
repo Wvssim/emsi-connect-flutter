@@ -4,6 +4,8 @@ import 'courses_page.dart';
 import 'profile_page.dart';
 import 'settings_page.dart';
 import 'about_page.dart';
+import 'conversations_page.dart';
+import 'multimedia_page.dart';
 import 'tasks_page.dart';
 
 class HomePage extends StatelessWidget {
@@ -92,6 +94,30 @@ class HomePage extends StatelessWidget {
                   context,
                   MaterialPageRoute(
                     builder: (context) => const ProfilePage(),
+                  ),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.perm_media),
+              title: const Text('Espace multimédia'),
+              onTap: () {
+                Navigator.pop(context); // Ferme le Drawer.
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const MultimediaPage()),
+                );
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.smart_toy_outlined),
+              title: const Text('Assistant IA'),
+              onTap: () {
+                Navigator.pop(context);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const ConversationsPage(),
                   ),
                 );
               },
@@ -229,6 +255,19 @@ class HomePage extends StatelessWidget {
                             context,
                             MaterialPageRoute(
                               builder: (context) => const TasksPage(),
+                            ),
+                          );
+                        },
+                      ),
+                      _buildRubrique(
+                        context,
+                        Icons.smart_toy_outlined,
+                        'Assistant IA',
+                        onTap: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (context) => const ConversationsPage(),
                             ),
                           );
                         },

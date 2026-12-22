@@ -47,7 +47,7 @@ class _RegisterPageState extends State<RegisterPage> {
     try {
       final supabase = Supabase.instance.client;
 
-      await supabase.auth.signUp(
+      final response = await supabase.auth.signUp(
         email: _emailController.text.trim(),
         password: _passwordController.text,
         data: {
@@ -58,8 +58,13 @@ class _RegisterPageState extends State<RegisterPage> {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Compte créé avec succès'),
+        SnackBar(
+          content: Text(
+            response.session == null
+                ? 'Compte créé : confirmez votre adresse email '
+                    'avant de vous connecter'
+                : 'Compte créé avec succès',
+          ),
         ),
       );
 

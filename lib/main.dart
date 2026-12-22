@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'screens/login_page.dart';
 import 'screens/home_page.dart';
@@ -11,7 +12,7 @@ Future<void> main() async {
     publishableKey: 'sb_publishable_nJtL4M58vJerqRATR9LFQw_5su1LDRg',
   );
 
-  runApp(const MyApp());
+  runApp(const ProviderScope(child: MyApp()));
 }
 
 class MyApp extends StatefulWidget {

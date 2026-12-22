@@ -4,7 +4,6 @@ String? validateEmail(String? value) {
   if (email.isEmpty) {
     return 'Email obligatoire';
   }
-
   final emailRegex = RegExp(
     r'^[^@\s]+@[^@\s.]+(?:\.[^@\s.]+)+$',
   );
