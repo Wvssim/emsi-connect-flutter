@@ -1,3 +1,4 @@
+import json
 import re
 from pathlib import Path
 from typing import Literal
@@ -5,16 +6,17 @@ from typing import Literal
 import httpx
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from postgrest.exceptions import APIError
 from pydantic import BaseModel, Field
 
 from brochure_lists import (
-    STANDALONE_TOPIC, complete_list, correct_spelling
+    STANDALONE_TOPIC, complete_list, contact_answer, correct_spelling
 )
-from ollama_service import generate_answer, rewrite_question
+from ollama_service import generate_answer, rewrite_question, stream_answer
 from rag_service import build_context, retrieve_documents
 
+NO_DOCUMENT = "Aucun passage pertinent trouvé."
 BROCHURE = Path(__file__).parent / "documents" / "Brochure-EMSI.pdf"
 
 app = FastAPI(title="EMSI Connect AI API")
@@ -71,65 +73,130 @@ def documentary_history(messages):
     return history
 
 
-async def answer_from_brochure(question):
-    documents = await retrieve_documents(question)
-    if not documents:
-        return "", []
+async def prepare(request):
+    """Retourne la question, les passages et ce qui est transmis au LLM.
 
-    answer = await generate_answer(
+    documents vaut None en mode généraliste, [] si la recherche est vide.
+    """
+    messages = [m.model_dump() for m in request.messages]
+    question = messages[-1]["content"].strip()
+
+    if messages[-1]["role"] != "user" or not question:
+        raise HTTPException(400, "Question utilisateur attendue")
+
+    if question.lower() == "@emsi":
+        raise HTTPException(400, "Question documentaire manquante")
+
+    if not question.lower().startswith("@emsi "):
+        return question, None, messages, None
+
+    question = correct_spelling(question[6:].strip())
+    topic = re.fullmatch(r"et (.+?)[ ?]*", question, re.I)
+    if topic and STANDALONE_TOPIC.search(topic[1]):
+        question = f"Que dit la brochure sur {topic[1]} ?"
+    else:
+        question = await rewrite_question(
+            documentary_history(messages[:-1]), question
+        )
+
+    documents = await retrieve_documents(question)
+    return (
+        question,
+        documents,
         [{"role": "user", "content": question}],
-        context=build_context(documents),
+        build_context(documents),
     )
-    return complete_list(question, answer, documents), documents
+
+
+def direct_answer(question, documents):
+    """Réponse qui ne demande pas de LLM, sinon None."""
+    if documents is None:
+        return None
+    if not documents:
+        return NO_DOCUMENT
+
+    contacts = contact_answer(question, documents)
+    return contacts and add_pages(contacts, documents)
+
+
+def finalize(question, answer, documents):
+    """Complète les listes et ajoute les pages consultées."""
+    if documents is None:
+        return answer
+    return add_pages(complete_list(question, answer, documents), documents)
+
+
+def add_pages(answer, documents):
+    pages = sorted({d["page_number"] for d in documents})
+    return (
+        answer
+        + "\n\nPages consultées (Brochure-EMSI.pdf) : "
+        + ", ".join(map(str, pages))
+    )
+
+
+def to_http_error(error):
+    if isinstance(error, HTTPException):
+        return error
+    if isinstance(error, httpx.TimeoutException):
+        return HTTPException(504, "Temps de traitement dépassé")
+    if isinstance(error, httpx.ConnectError):
+        return HTTPException(503, "Service indisponible")
+    if isinstance(error, httpx.HTTPError):
+        return HTTPException(502, "Erreur de communication")
+    if isinstance(error, APIError):
+        # Clé invalide, table ou fonction absente dans Supabase.
+        print("Erreur Supabase :", error.code, error.message)
+        return HTTPException(503, "Base documentaire non configurée")
+
+    print("Erreur backend :", type(error).__name__)
+    return HTTPException(500, "Erreur interne")
 
 
 @app.post("/chat")
 async def chat(request: ChatRequest):
     try:
-        messages = [m.model_dump() for m in request.messages]
-        question = messages[-1]["content"].strip()
+        question, documents, messages, context = await prepare(request)
+        direct = direct_answer(question, documents)
+        if direct:
+            return {"answer": direct}
 
-        if messages[-1]["role"] != "user" or not question:
-            raise HTTPException(400, "Question utilisateur attendue")
-
-        if question.lower() == "@emsi":
-            raise HTTPException(400, "Question documentaire manquante")
-
-        if question.lower().startswith("@emsi "):
-            question = correct_spelling(question[6:].strip())
-            topic = re.fullmatch(r"et (.+?)[ ?]*", question, re.I)
-            if topic and STANDALONE_TOPIC.search(topic[1]):
-                question = f"Qu'est-ce que {topic[1]} ?"
-            else:
-                question = await rewrite_question(
-                    documentary_history(messages[:-1]), question
-                )
-            answer, documents = await answer_from_brochure(question)
-            if not documents:
-                return {"answer": "Aucun passage pertinent trouvé."}
-
-            pages = sorted({d["page_number"] for d in documents})
-            answer += (
-                "\n\nPages consultées (Brochure-EMSI.pdf) : "
-                + ", ".join(map(str, pages))
-            )
-        else:
-            answer = await generate_answer(messages)
-
-        return {"answer": answer}
-
-    except HTTPException:
-        raise
-    except httpx.TimeoutException:
-        raise HTTPException(504, "Temps de traitement dépassé")
-    except httpx.ConnectError:
-        raise HTTPException(503, "Service indisponible")
-    except httpx.HTTPError:
-        raise HTTPException(502, "Erreur de communication")
-    except APIError as error:
-        # Clé invalide, table ou fonction absente dans Supabase.
-        print("Erreur Supabase :", error.code, error.message)
-        raise HTTPException(503, "Base documentaire non configurée")
+        answer = await generate_answer(messages, context)
+        return {"answer": finalize(question, answer, documents)}
     except Exception as error:
-        print("Erreur backend :", type(error).__name__)
-        raise HTTPException(500, "Erreur interne")
+        raise to_http_error(error)
+
+
+@app.post("/chat/stream")
+async def chat_stream(request: ChatRequest):
+    """TP7, partie X : une ligne JSON par événement (NDJSON).
+
+    {"content": fragment}, puis {"answer": réponse complète}
+    ou {"error": message}.
+    """
+    try:
+        question, documents, messages, context = await prepare(request)
+        direct = direct_answer(question, documents)
+    except Exception as error:
+        raise to_http_error(error)
+
+    async def events():
+        if direct:
+            yield event(answer=direct)
+            return
+
+        answer = ""
+        try:
+            async for content in stream_answer(messages, context):
+                answer += content
+                yield event(content=content)
+            yield event(answer=finalize(question, answer, documents))
+        except Exception as error:
+            # Le code HTTP 200 est déjà envoyé : l'erreur passe dans le flux.
+            yield event(error=to_http_error(error).detail)
+
+    return StreamingResponse(events(), media_type="application/x-ndjson")
+
+
+def event(**data):
+    return json.dumps(data, ensure_ascii=False) + "\n"

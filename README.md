@@ -99,6 +99,10 @@ python -m uvicorn main:app --reload      # dans backend, .venv activé
 flutter run -d chrome --web-port=3000    # à la racine du projet
 ```
 
+Sur l'émulateur Android, ajouter `--dart-define=API_BASE_URL=http://10.0.2.2:8000`.
+
+Le code suit l'architecture MVVM avec Riverpod : `lib/models`, `lib/repositories` (Supabase), `lib/services` (FastAPI), `lib/providers`, `lib/viewmodels` et `lib/screens`. Les réponses s'affichent progressivement (streaming).
+
 ## Vérification
 
 ```bash

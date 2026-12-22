@@ -3,7 +3,8 @@ import unittest
 
 from brochure_lists import (
     ACADEMIC_PARTNERS, HONORIS_MEMBERS, PARTNER_COMPANIES, PASSAGES,
-    CONTACT_PREFIX, complete_list, correct_spelling, focus_contacts,
+    CITY_PREFIX, CONTACT_PREFIX, complete_list, contact_answer,
+    contact_passages, correct_spelling, focus_contacts,
 )
 
 
@@ -76,6 +77,28 @@ class CompleteListTest(unittest.TestCase):
         )
         self.assertEqual(
             focus_contacts("combien de campus ?", documents), documents
+        )
+
+    def test_whole_city_unless_a_campus_is_named(self):
+        documents = [{"content": c} for c in contact_passages(
+            "RABAT RABAT AGDAL 1 Imm 52 Tél : 1\nRABAT SOUISSI Rue Z Tél : 2\n"
+            "FÈS 5, Av. Lalla Aicha Tél : 3", 39,
+        )]
+        city = focus_contacts("adresses des campus de rabat", documents)
+        self.assertTrue(city[0]["content"].startswith(CITY_PREFIX))
+        self.assertEqual(
+            contact_answer("adresses des campus de rabat", city),
+            "- RABAT AGDAL 1 Imm 52 Tél : 1\n- RABAT SOUISSI Rue Z Tél : 2",
+        )
+        question = "numéro du campus rabat souissi"
+        self.assertEqual(
+            contact_answer(question, focus_contacts(question, documents)),
+            "- RABAT SOUISSI Rue Z Tél : 2",
+        )
+        question = "adresse de fès"
+        self.assertEqual(
+            contact_answer(question, focus_contacts(question, documents)),
+            "- FÈS 5, Av. Lalla Aicha Tél : 3",
         )
 
     def test_article_does_not_hide_an_item(self):

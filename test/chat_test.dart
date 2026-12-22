@@ -1,26 +1,41 @@
+import 'dart:async';
 import 'dart:convert';
 
-import 'package:emsi_connect/models/chat_message.dart';
 import 'package:emsi_connect/models/conversation.dart';
-import 'package:emsi_connect/repositories/conversation_repository.dart';
+import 'package:emsi_connect/models/message.dart';
+import 'package:emsi_connect/providers/chat_providers.dart';
+import 'package:emsi_connect/repositories/chat_repository.dart';
 import 'package:emsi_connect/screens/chat_page.dart';
-import 'package:emsi_connect/services/chat_api_service.dart';
+import 'package:emsi_connect/services/api_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
-class FakeRepository implements ConversationRepository {
-  final messages = <String, List<ChatMessage>>{};
+class FakeRepository implements ChatRepository {
+  final messages = <Message>[];
 
   @override
-  Future<List<ChatMessage>> fetchMessages(String id) async =>
-      [...?messages[id]];
+  Future<List<Message>> getMessages(String conversationId) async =>
+      [...messages];
 
   @override
-  Future<void> addMessage(String id, ChatMessage message) async =>
-      messages.putIfAbsent(id, () => []).add(message);
+  Future<Message> addMessage({
+    required String conversationId,
+    required String role,
+    required String content,
+  }) async {
+    final message = Message(
+      id: '${messages.length}',
+      conversationId: conversationId,
+      role: role,
+      content: content,
+      createdAt: DateTime(2026),
+    );
+    messages.add(message);
+    return message;
+  }
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
@@ -28,23 +43,44 @@ class FakeRepository implements ConversationRepository {
 
 void main() {
   late FakeRepository repository;
-  setUp(() => repository = FakeRepository());
+  late StreamController<List<int>> answer;
+  late List<dynamic> sent;
+  var status = 200;
 
-  Future<void> openChat(
-    WidgetTester tester,
-    Future<http.Response> Function(http.Request) backend,
-  ) async {
+  setUp(() {
+    repository = FakeRepository();
+    status = 200;
+  });
+
+  /// La fermeture d'un flux se termine hors de l'horloge simulée du test.
+  Future<void> settle(WidgetTester tester) async {
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+  }
+
+  void receive(Map<String, String> event) =>
+      answer.add(utf8.encode('${jsonEncode(event)}\n'));
+
+  Future<void> openChat(WidgetTester tester) async {
+    // Créé dans le test, pour suivre son horloge simulée.
+    answer = StreamController();
+    final client = MockClient.streaming((request, body) async {
+      sent = (jsonDecode(await body.bytesToString()) as Map)['messages'];
+      return http.StreamedResponse(answer.stream, status);
+    });
+
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
-          conversationRepositoryProvider.overrideWithValue(repository),
-          chatApiServiceProvider
-              .overrideWithValue(ChatApiService(MockClient(backend))),
+          chatRepositoryProvider.overrideWithValue(repository),
+          apiServiceProvider.overrideWithValue(ApiService(client)),
         ],
         child: MaterialApp(
           home: ChatPage(
             conversation: Conversation(
               id: 'c1',
+              userId: 'u1',
               title: 'Informations EMSI',
               createdAt: DateTime(2026),
             ),
@@ -61,59 +97,72 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  http.Response json(Object body, [int status = 200]) => http.Response.bytes(
-        utf8.encode(jsonEncode(body)),
-        status,
-      );
-
   testWidgets('mode EMSI : préfixe automatique et pages cliquables',
       (tester) async {
-    late Map<String, dynamic> sent;
-    await openChat(tester, (request) async {
-      sent = jsonDecode(request.body) as Map<String, dynamic>;
-      return json({
-        'answer':
-            'En 1986.\n\nPages consultées (Brochure-EMSI.pdf) : 4, 5',
-      });
-    });
-
+    await openChat(tester);
     await tester.tap(find.text('Assistant EMSI'));
     await tester.pump();
     await ask(tester, 'Quand ?');
+    receive({
+      'answer': 'En 1986.\n\nPages consultées (Brochure-EMSI.pdf) : 4, 5',
+    });
+    await settle(tester);
 
-    expect(sent['messages'], [
+    expect(sent, [
       {'role': 'user', 'content': '@emsi Quand ?'},
     ]);
     expect(find.text('Quand ?'), findsOneWidget);
     expect(find.text('En 1986.'), findsOneWidget);
     expect(find.text('Page 4'), findsOneWidget);
     expect(find.text('Page 5'), findsOneWidget);
-    expect(repository.messages['c1'], hasLength(2));
+    expect(repository.messages, hasLength(2));
   });
 
-  testWidgets('mode généraliste : pas de préfixe', (tester) async {
-    await openChat(tester, (_) async => json({'answer': 'Un langage.'}));
+  testWidgets('streaming : réponse partielle affichée mais non enregistrée',
+      (tester) async {
+    await openChat(tester);
     await ask(tester, 'Python ?');
+    receive({'content': 'Un '});
+    receive({'content': 'langage'});
+    await settle(tester);
 
-    expect(repository.messages['c1']!.first.content, 'Python ?');
+    expect(find.text('Un langage'), findsOneWidget);
+    expect(repository.messages.map((m) => m.content), ['Python ?']);
+
+    receive({'answer': 'Un langage.'});
+    await settle(tester);
+
+    expect(find.text('Un langage.'), findsOneWidget);
     expect(find.byType(ActionChip), findsNothing);
+    expect(repository.messages.last.content, 'Un langage.');
   });
 
-  testWidgets('erreur du backend puis nouvel essai', (tester) async {
-    var calls = 0;
-    await openChat(tester, (_) async {
-      calls++;
-      return calls == 1
-          ? json({'detail': 'Service indisponible'}, 503)
-          : json({'answer': 'Bonjour'});
-    });
+  testWidgets('flux coupé : erreur, rien d\'enregistré, puis Actualiser',
+      (tester) async {
+    await openChat(tester);
     await ask(tester, 'Salut');
+    receive({'content': 'Bon'});
+    unawaited(answer.close());
+    await settle(tester);
+
+    expect(find.text('Réponse interrompue'), findsOneWidget);
+    expect(repository.messages, hasLength(1));
+
+    await tester.tap(find.text('Actualiser'));
+    await settle(tester);
+
+    expect(find.text('Réponse interrompue'), findsNothing);
+    expect(find.text('Salut'), findsOneWidget);
+  });
+
+  testWidgets('erreur HTTP du backend affichée', (tester) async {
+    status = 503;
+    await openChat(tester);
+    await ask(tester, 'Salut');
+    receive({'detail': 'Service indisponible'});
+    unawaited(answer.close());
+    await settle(tester);
+
     expect(find.text('Service indisponible'), findsOneWidget);
-
-    await tester.tap(find.text('Réessayer'));
-    await tester.pumpAndSettle();
-
-    expect(find.text('Bonjour'), findsOneWidget);
-    expect(repository.messages['c1'], hasLength(2));
   });
 }

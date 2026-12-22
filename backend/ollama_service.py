@@ -1,3 +1,4 @@
+import json
 import re
 
 import httpx
@@ -90,10 +91,10 @@ REFERENCE_PATTERN = re.compile(
 )
 
 
-async def _chat(messages, **options):
-    payload = {
+def _payload(messages, stream=False, **options):
+    return {
         "model": MODEL_NAME,
-        "stream": False,
+        "stream": stream,
         "messages": messages,
         "options": {
             "temperature": TEMPERATURE,
@@ -103,19 +104,48 @@ async def _chat(messages, **options):
             **options,
         },
     }
-    async with httpx.AsyncClient(timeout=120.0) as client:
-        response = await client.post(OLLAMA_URL, json=payload)
-        response.raise_for_status()
-        return response.json()["message"]["content"]
 
 
-async def generate_answer(messages, context=None):
+def _with_prompt(messages, context):
     if context is None:
         prompt = SYSTEM_PROMPT
     else:
         prompt = RAG_PROMPT + "\n\nCONTEXTE DOCUMENTAIRE :\n" + context
 
-    return await _chat([{"role": "system", "content": prompt}, *messages])
+    return [{"role": "system", "content": prompt}, *messages]
+
+
+async def _chat(messages, **options):
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        response = await client.post(
+            OLLAMA_URL, json=_payload(messages, **options)
+        )
+        response.raise_for_status()
+        return response.json()["message"]["content"]
+
+
+async def generate_answer(messages, context=None):
+    return await _chat(_with_prompt(messages, context))
+
+
+async def stream_answer(messages, context=None):
+    """TP7, partie X : produit la réponse fragment par fragment."""
+    payload = _payload(_with_prompt(messages, context), stream=True)
+
+    async with httpx.AsyncClient(timeout=120.0) as client:
+        async with client.stream(
+            "POST", OLLAMA_URL, json=payload
+        ) as response:
+            response.raise_for_status()
+
+            # Ollama envoie un objet JSON par ligne (NDJSON).
+            async for line in response.aiter_lines():
+                if not line:
+                    continue
+                data = json.loads(line)
+                if "error" in data:
+                    raise httpx.HTTPError(data["error"])
+                yield data["message"]["content"]
 
 
 async def rewrite_question(history, question):

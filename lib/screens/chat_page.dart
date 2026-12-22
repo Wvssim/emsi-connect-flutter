@@ -2,10 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../models/chat_message.dart';
 import '../models/conversation.dart';
-import '../services/chat_api_service.dart';
-import '../viewmodels/chat_view_model.dart';
+import '../models/message.dart';
+import '../services/api_service.dart';
+import '../viewmodels/chat_viewmodel.dart';
+
+/// Mode de réponse choisi par l'étudiant (TP8, défi 1).
+enum ChatMode { generaliste, emsi }
 
 class ChatPage extends ConsumerStatefulWidget {
   const ChatPage({super.key, required this.conversation});
@@ -21,29 +24,40 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   ChatMode _mode = ChatMode.generaliste;
 
   @override
+  void initState() {
+    super.initState();
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+
+      ref
+          .read(chatViewModelProvider(widget.conversation.id).notifier)
+          .loadMessages();
+    });
+  }
+
+  @override
   void dispose() {
     _controller.dispose();
     super.dispose();
   }
 
-  Future<void> _send() async {
-    final text = _controller.text;
-    if (text.trim().isEmpty) return;
+  void _send() {
+    final text = _controller.text.trim();
+
+    if (text.isEmpty) return;
 
     _controller.clear();
-    final saved = await ref
+    ref
         .read(chatViewModelProvider(widget.conversation.id).notifier)
-        .send(text, _mode);
-
-    // Rend la question à l'étudiant si elle n'a pas été enregistrée.
-    if (!saved && mounted && _controller.text.isEmpty) {
-      _controller.text = text;
-    }
+        .sendMessage(
+          _mode == ChatMode.emsi ? '${Message.emsiPrefix}$text' : text,
+        );
   }
 
   Future<void> _openBrochure(int page) async {
     final opened = await launchUrl(
-      ChatApiService.brochurePage(page),
+      ApiService.brochurePage(page),
       mode: LaunchMode.externalApplication,
     ).catchError((_) => false);
 
@@ -59,7 +73,8 @@ class _ChatPageState extends ConsumerState<ChatPage> {
     final colors = Theme.of(context).colorScheme;
     final provider = chatViewModelProvider(widget.conversation.id);
     final chat = ref.watch(provider);
-    final canSend = chat.value?.isSending == false;
+    final busy = chat.isLoading || chat.isSending;
+    final canSend = !busy && chat.error == null;
 
     return Scaffold(
       appBar: AppBar(
@@ -71,19 +86,31 @@ class _ChatPageState extends ConsumerState<ChatPage> {
       body: SafeArea(
         child: Column(
           children: [
-            Expanded(
-              child: chat.when(
-                loading: () =>
-                    const Center(child: CircularProgressIndicator()),
-                error: (_, _) => Center(
-                  child: ElevatedButton(
-                    onPressed: () => ref.invalidate(provider),
-                    child: const Text('Recharger les messages'),
-                  ),
-                ),
-                data: (state) => _buildMessages(state),
+            if (chat.isLoading) const LinearProgressIndicator(),
+            Expanded(child: _buildMessages(chat)),
+            if (chat.isSending)
+              const Padding(
+                padding: EdgeInsets.all(8),
+                child: Text('L’assistant prépare sa réponse...'),
               ),
-            ),
+            if (chat.error != null)
+              Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  children: [
+                    Text(
+                      chat.error!,
+                      style: TextStyle(color: colors.error),
+                    ),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => ref.read(provider.notifier).loadMessages(),
+                      child: const Text('Actualiser'),
+                    ),
+                  ],
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
               child: Column(
@@ -114,14 +141,14 @@ class _ChatPageState extends ConsumerState<ChatPage> {
                           controller: _controller,
                           minLines: 1,
                           maxLines: 4,
-                          // Le backend accepte 8000 caractères, préfixe inclus.
-                          maxLength: 7900,
+                          enabled: !busy,
+                          maxLength: 2000,
                           textInputAction: TextInputAction.send,
                           decoration: InputDecoration(
                             counterText: '',
                             hintText: _mode == ChatMode.emsi
                                 ? 'Question sur l\'EMSI'
-                                : 'Votre question',
+                                : 'Votre question...',
                           ),
                           onSubmitted: canSend ? (_) => _send() : null,
                         ),
@@ -144,45 +171,28 @@ class _ChatPageState extends ConsumerState<ChatPage> {
   }
 
   Widget _buildMessages(ChatState state) {
-    final waitsForAnswer =
-        !state.isSending && (state.messages.lastOrNull?.isUser ?? false);
-
-    if (state.messages.isEmpty && !state.isSending && state.error == null) {
-      return const Center(child: Text('Posez votre première question'));
+    if (state.messages.isEmpty) {
+      return Center(
+        child: state.isLoading || state.error != null
+            ? null
+            : const Text('Posez votre première question'),
+      );
     }
 
     // Liste inversée : elle reste calée sur le dernier message.
     final items = [
       for (final message in state.messages)
         _MessageBubble(message: message, onOpenPage: _openBrochure),
-      if (state.isSending)
-        const Padding(
-          padding: EdgeInsets.all(12),
-          child: Row(
-            children: [
-              SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(strokeWidth: 2),
-              ),
-              SizedBox(width: 12),
-              Text('L\'assistant rédige sa réponse…'),
-            ],
+      if (state.partialAnswer.isNotEmpty)
+        _MessageBubble(
+          message: Message(
+            id: '',
+            conversationId: widget.conversation.id,
+            role: 'assistant',
+            content: state.partialAnswer,
+            createdAt: DateTime.now(),
           ),
-        ),
-      if (state.error != null || waitsForAnswer)
-        ListTile(
-          leading: const Icon(Icons.error_outline),
-          title: Text(state.error ?? 'Cette question est sans réponse'),
-          trailing: waitsForAnswer
-              ? TextButton(
-                  onPressed: () => ref
-                      .read(chatViewModelProvider(widget.conversation.id)
-                          .notifier)
-                      .retry(),
-                  child: const Text('Réessayer'),
-                )
-              : null,
+          onOpenPage: _openBrochure,
         ),
     ].reversed.toList();
 
@@ -198,7 +208,7 @@ class _ChatPageState extends ConsumerState<ChatPage> {
 class _MessageBubble extends StatelessWidget {
   const _MessageBubble({required this.message, required this.onOpenPage});
 
-  final ChatMessage message;
+  final Message message;
   final void Function(int page) onOpenPage;
 
   @override

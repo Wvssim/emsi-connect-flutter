@@ -98,6 +98,18 @@ PASSAGES = [
     (5, "Honoris United Universities est le premier réseau panafricain "
         "d'enseignement supérieur privé. L'EMSI en est membre depuis "
         "janvier 2018."),
+    (4, "Ouverture de l'EMSI Rabat : 1996."),
+    (4, "Ouverture de l'EMSI Marrakech : 2004."),
+    (5, "Ouverture de l'EMSI Tanger : 2019."),
+    (5, "Ouverture de l'EMSI Fès : 2023."),
+    (5, "CDIO : l'EMSI a adhéré au réseau CDIO en 2024."),
+    (23, "Pearson Vue : l'EMSI est un centre d'examen agréé Pearson Vue. Les "
+         "étudiants peuvent passer les certifications au sein de leur "
+         "établissement."),
+    (28, "EMSI Community est une plateforme digitale qui favorise la "
+         "rencontre entre les élèves ingénieurs, le réseau des lauréats, les "
+         "entreprises et le corps professoral. Elle propose un programme de "
+         "mentorat et des offres d'emploi (www.emsicommunity.com)."),
     (5, "Historique de l'EMSI de 2016 à 2025 : 2016, démarrage de la filière "
         "Génie Financier ; janvier 2018, l'EMSI rejoint le réseau Honoris "
         "United Universities ; mars 2018, l'EMSI est reconnue par l'État ; "
@@ -150,15 +162,30 @@ def career_passages(text, page_number):
 CONTACT_PREFIX = "Adresse, téléphone et email du campus EMSI de "
 
 
+CITY_PREFIX = "Coordonnées (adresses, téléphones) de tous les campus EMSI de "
+
+
 def contact_passages(text, page_number):
-    """Un passage par campus avec ses coordonnées (page 39)."""
+    """Un passage par campus, puis un par ville à plusieurs campus (page 39)."""
     if page_number != 39:
         return []
-    return [
-        CONTACT_PREFIX
+
+    contacts = [
         # « RABAT RABAT AGDAL 1 » : le titre de la colonne précède le campus.
-        + re.sub(r"^(\w+) (?=\1\b)", "", line)
+        re.sub(r"^(\w+) (?=\1\b)", "", line)
         for line in text.split("\n") if "Tél :" in line
+    ]
+    cities = {
+        # « CASA ANFA » est un campus de Casablanca.
+        city: [c for c in contacts if c.startswith(start)]
+        for city, start in (
+            ("Casablanca", "CASA"), ("Rabat", "RABAT"),
+            ("Marrakech", "MARRAKECH"),
+        )
+    }
+    return [CONTACT_PREFIX + contact for contact in contacts] + [
+        f"{CITY_PREFIX}{city} :\n- " + "\n- ".join(items)
+        for city, items in cities.items()
     ]
 
 
@@ -173,6 +200,7 @@ LIST_QUESTION = re.compile(
 # Fautes fréquentes, corrigées avant la recherche.
 SPELLING = [
     (r"\bfes\b", "Fès"),
+    (r"\bpearson\b(?! vue)", "Pearson Vue"),
     (r"\blemsi\b", "l'EMSI"),
     (r"\bd ?emsi\b", "d'EMSI"),
     (r"\bcest\b", "c'est"),
@@ -207,18 +235,53 @@ def _similar_words(question, title):
     return len(a & b) / len(a | b)
 
 
+CONTACT_QUESTION = re.compile(
+    r"\badresses?\b|\btel\b|telephone|\bnumeros?\b|\be?-?mails?\b|"
+    r"\bcontact|coordonnees|\bou (est|se trouve|se situe|sont)\b"
+)
+
+
+def _contact_place(content):
+    """Campus et adresse, ou ville pour un passage qui en regroupe plusieurs."""
+    if content.startswith(CITY_PREFIX):
+        return content[len(CITY_PREFIX):].split(" :")[0]
+    if content.startswith(CONTACT_PREFIX):
+        return content[len(CONTACT_PREFIX):].split("Tél")[0]
+    return None
+
+
 def focus_contacts(question, documents):
-    """Écarte les coordonnées des campus que la question ne cite pas."""
-    contacts = {
-        id(d): d["content"][len(CONTACT_PREFIX):].split("Tél")[0]
-        for d in documents if d["content"].startswith(CONTACT_PREFIX)
-    }
+    """Pour une question de contact, garde les campus que la question cite."""
+    if not CONTACT_QUESTION.search(_normalize(question)):
+        return documents
+
     generic = _words("campus centre adresse téléphone rue avenue")
     asked = _words(question) - generic
-    named = {key for key, place in contacts.items() if asked & _words(place)}
-    if not named:
+    scores = [
+        len(asked & _words(_contact_place(d["content"]) or ""))
+        for d in documents
+    ]
+    best = max(scores, default=0)
+    if best == 0:
         return documents
-    return [d for d in documents if id(d) in named]
+
+    named = [d for d, score in zip(documents, scores) if score == best]
+    cities = [d for d in named if d["content"].startswith(CITY_PREFIX)]
+    return cities or named
+
+
+def contact_answer(question, documents):
+    """Recopie les coordonnées : le LLM peut oublier ou déformer un numéro."""
+    if not CONTACT_QUESTION.search(_normalize(question)) or not all(
+        _contact_place(d["content"]) for d in documents
+    ):
+        return None
+    return "\n".join(
+        d["content"].split(":\n", 1)[1]
+        if d["content"].startswith(CITY_PREFIX)
+        else "- " + d["content"][len(CONTACT_PREFIX):]
+        for d in documents
+    )
 
 
 def _key(item):
