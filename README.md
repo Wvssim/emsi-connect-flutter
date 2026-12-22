@@ -73,6 +73,8 @@ flutter run -d chrome
 
 ## Assistant IA
 
+Liste des ajouts depuis le TP6-2 et installation pas à pas : [GUIDE_TP7_TP8.md](GUIDE_TP7_TP8.md).
+
 L'assistant utilise FastAPI, Ollama (`qwen2.5:1.5b`, `bge-m3`) et Supabase pgvector. Il propose un mode généraliste et un mode qui répond à partir de la brochure EMSI.
 
 Première installation :
